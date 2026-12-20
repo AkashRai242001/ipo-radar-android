@@ -34,7 +34,7 @@ class IpoScanWorker(
 
         return if (outcome.success) {
             Result.success()
-        } else if (isScheduled && runAttemptCount < 2 && settings.hasApiKey) {
+        } else if (isScheduled && runAttemptCount < 2 && (!settings.usePaidSearchGrounding || settings.hasApiKey)) {
             Result.retry()
         } else {
             Result.failure()

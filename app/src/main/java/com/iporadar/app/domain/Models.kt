@@ -194,6 +194,7 @@ data class ScanSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = DEFAULT_GEMINI_MODEL,
     val customModel: String = "",
+    val usePaidSearchGrounding: Boolean = false,
     val autoScanEnabled: Boolean = true,
     val scanFrequency: ScanFrequency = ScanFrequency.THREE_TIMES,
     val includeSme: Boolean = false,
@@ -207,13 +208,14 @@ data class ScanSettings(
         get() = geminiApiKey.trim().length > 10
 
     companion object {
-        const val DEFAULT_GEMINI_MODEL = "gemini-3.1-pro-preview"
+        const val DEFAULT_GEMINI_MODEL = "gemini-helium"
         val PRESET_MODELS = listOf(
-            "gemini-3.1-pro-preview" to "Gemini 3.1 Pro (Paid tier · Best for deep research)",
-            "gemini-4-hydrogen" to "Gemini 4 Hydrogen (Fast · Free tier available)",
+            "gemini-helium" to "Gemini Helium (FREE tier · 20 scans/day · Recommended)",
+            "gemini-2.5-flash" to "Gemini 2.5 Flash (Free / Low-cost · Fast)",
+            "gemini-3.1-pro-preview" to "Gemini 3.1 Pro (Paid tier · Best deep research)",
+            "gemini-4-hydrogen" to "Gemini 4 Hydrogen (Fast · General purpose)",
             "gemini-4-carbon" to "Gemini 4 Carbon (Paid tier · Strongest reasoning)",
-            "gemini-4-neon" to "Gemini 4 Neon (Paid tier · Balanced)",
-            "gemini-3.8-flash" to "Gemini 3.8 Flash (Lowest cost)"
+            "gemini-4-neon" to "Gemini 4 Neon (Paid tier · Balanced)"
         )
     }
 }

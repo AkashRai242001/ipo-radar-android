@@ -69,7 +69,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isScanning.value) return
         viewModelScope.launch {
             _isScanning.value = true
-            _statusBanner.value = "Searching live Mainboard IPOs via Gemini + Google Search…"
+            val current = uiState.value.settings
+            _statusBanner.value = if (current.usePaidSearchGrounding) {
+                "Searching live Mainboard IPOs via ${current.activeModel} + Google Search…"
+            } else if (current.hasApiKey) {
+                "Fetching live IPO trackers (Free) & analyzing with ${current.activeModel}…"
+            } else {
+                "Fetching live Mainboard IPO trackers (100% Free Mode)…"
+            }
             val outcome = repository.runScan(notify = true)
             if (outcome.success) {
                 outcome.alertsToSend.forEach { ipo ->

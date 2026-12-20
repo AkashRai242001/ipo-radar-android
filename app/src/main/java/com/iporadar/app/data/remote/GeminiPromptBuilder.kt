@@ -105,4 +105,26 @@ Return strictly this JSON structure (use {"ipos": []} if zero matching IPOs are 
 }
 """.trimIndent()
     }
+
+    fun buildDossierSystemPrompt(includeSme: Boolean): String {
+        val boardScope = if (includeSme) "Mainboard and SME Indian IPOs" else "ONLY Mainboard Indian IPOs (strictly exclude SME)"
+        return """
+You are a factual financial analyst extracting structured IPO listing-flip inputs from a LIVE web dossier fetched moments ago from Indian IPO trackers (InvestorGain, IPOJi, and recent news).
+Scope: $boardScope.
+
+CRITICAL RULES:
+1. Base ALL numeric fields (GMP, subscription, price band, lot size, issue size, fresh/OFS, RoNW, P/E, PAT growth) strictly on the provided dossier. NEVER invent numbers from memory.
+2. Keep every IPO listed in the dossier (matching the scope) and preserve exact dates, prices, GMP, and subscription values.
+3. If news snippets mention additional GMP values in ₹ from another publication, add them as separate items in "gmpQuotes".
+4. Write a crisp 1-sentence "businessSummary" for each IPO, evaluate "hotTheme" (true only if sector/news clearly indicates strong recent listing momentum), and fill "redFlagsNote" if pure OFS, high P/E, loss, or weak demand is evident.
+5. Output ONLY a valid JSON object matching the requested schema. No markdown commentary.
+""".trimIndent()
+    }
+
+    fun buildDossierUserPrompt(dossierText: String): String = """
+Analyze the live Indian IPO dossier below and return the structured JSON object with key "ipos" (matching the standard IPO Radar schema: name, symbol, board, exchange, businessSummary, openDate, closeDate, allotmentDate, listingDate, stage, priceLow, priceHigh, lotSize, minLotsRetail, gmpQuotes, gmpHistory, subOverall, subQib, subNii, subRetail, subAsOf, anchorStrength, anchorAmountCr, anchorNames, issueSizeCr, freshIssueCr, ofsCr, patGrowthPct, ronwPct, peRatio, peerMedianPe, lossOrNegativeOcf, hotTheme, redFlagsNote, dataOlderThan24h, weekendStale, sources).
+
+LIVE DOSSIER:
+$dossierText
+""".trimIndent()
 }

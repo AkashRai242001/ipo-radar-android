@@ -17,125 +17,256 @@ class GeminiResearchProvider(
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .callTimeout(150, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val freeWebFetcher: FreeWebIpoFetcher = FreeWebIpoFetcher()
 ) : IpoResearchProvider {
 
     override suspend fun fetchLiveIpos(settings: ScanSettings): Result<ResearchResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val apiKey = settings.geminiApiKey.trim()
-                require(apiKey.isNotEmpty()) {
-                    "Missing Gemini API key. Open Settings and save your Gemini Pro API key first."
-                }
-                val model = settings.activeModel
-                val endpoint =
-                    "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-
-                val payload = JSONObject()
-                    .put(
-                        "system_instruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "text",
-                                    GeminiPromptBuilder.buildSystemPrompt(settings.includeSme)
-                                )
-                            )
-                        )
-                    )
-                    .put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put(
-                                    "parts",
-                                    JSONArray().put(
-                                        JSONObject().put(
-                                            "text",
-                                            GeminiPromptBuilder.buildUserPrompt(settings.includeSme)
-                                        )
-                                    )
-                                )
-                        )
-                    )
-                    .put(
-                        "tools",
-                        JSONArray().put(JSONObject().put("google_search", JSONObject()))
-                    )
-                    .put(
-                        "generationConfig",
-                        JSONObject().put("temperature", 0.1)
-                    )
-
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .addHeader("x-goog-api-key", apiKey)
-                    .addHeader("Content-Type", "application/json")
-                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    val bodyStr = response.body.string()
-                    if (!response.isSuccessful) {
-                        val apiErr = runCatching {
-                            JSONObject(bodyStr).optJSONObject("error")?.optString("message").orEmpty()
-                        }.getOrDefault("")
-                        val friendly = when (response.code) {
-                            401, 403 -> "API key rejected or billing/search grounding not enabled for $model (${response.code}). $apiErr"
-                            404 -> "Model '$model' not found (404). Try another model in Settings. $apiErr"
-                            429 -> "Rate limit / quota reached (429). Try fewer checks/day or Gemini 4 Hydrogen. $apiErr"
-                            else -> "Gemini API error ${response.code}: ${apiErr.ifBlank { bodyStr.take(220) }}"
-                        }
-                        throw IllegalStateException(friendly.trim())
-                    }
-
-                    val root = JSONObject(bodyStr)
-                    val candidates = root.optJSONArray("candidates")
-                        ?: throw IllegalStateException("Gemini returned no candidates.")
-                    if (candidates.length() == 0) {
-                        throw IllegalStateException("Gemini returned an empty candidate list.")
-                    }
-
-                    val candidate = candidates.getJSONObject(0)
-                    val textParts = StringBuilder()
-                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            val part = parts.getJSONObject(i)
-                            // Skip internal thought tokens emitted by reasoning models
-                            if (part.optBoolean("thought", false)) continue
-                            val t = part.optString("text", "")
-                            if (t.isNotEmpty()) textParts.append(t)
-                        }
-                    }
-
-                    val groundingSources = extractGroundingSources(candidate)
-                    val jsonBlock = extractJsonObject(textParts.toString())
-                        ?: throw IllegalStateException(
-                            "Could not parse structured JSON from Gemini response. Preview: ${textParts.toString().take(200)}"
-                        )
-
-                    val parsedRoot = JSONObject(jsonBlock)
-                    val iposArray = parsedRoot.optJSONArray("ipos") ?: JSONArray()
-                    val parsedList = mutableListOf<IpoRawInput>()
-                    for (i in 0 until iposArray.length()) {
-                        val obj = iposArray.optJSONObject(i) ?: continue
-                        val parsed = parseIpoObject(obj, groundingSources)
-                        if (parsed != null) {
-                            parsedList += parsed
-                        }
-                    }
-
-                    ResearchResult(
-                        ipos = parsedList,
-                        modelUsed = model,
-                        groundingSources = groundingSources
-                    )
+                if (settings.usePaidSearchGrounding) {
+                    fetchWithPaidSearchGrounding(settings)
+                } else {
+                    fetchWithFreeWebAndOptionalGemini(settings)
                 }
             }
         }
+
+    /**
+     * 100% Free Mode (default):
+     * 1. Fetches live Indian Mainboard IPO data directly over HTTPS (InvestorGain + IPOJi + Bing News RSS).
+     * 2. If a Gemini API key is configured (e.g. Free-tier `gemini-helium`), enriches the live dossier
+     *    using plain `generateContent` WITHOUT the paid `google_search` tool.
+     * 3. If Gemini is unavailable, rate-limited, or no key is saved, seamlessly falls back to the
+     *    verified live InvestorGain + IPOJi parsed data so scans never fail.
+     */
+    private suspend fun fetchWithFreeWebAndOptionalGemini(settings: ScanSettings): ResearchResult {
+        val fetched = freeWebFetcher.fetchLiveDossier(settings.includeSme)
+        if (fetched.directInputs.isEmpty()) {
+            return ResearchResult(
+                ipos = emptyList(),
+                modelUsed = "Live Web (Free)",
+                groundingSources = fetched.sourceLinks
+            )
+        }
+
+        val apiKey = settings.geminiApiKey.trim()
+        if (apiKey.length <= 10) {
+            return ResearchResult(
+                ipos = fetched.directInputs,
+                modelUsed = "Live Web (Free · Direct)",
+                groundingSources = fetched.sourceLinks
+            )
+        }
+
+        val model = settings.activeModel
+        val geminiResult = runCatching {
+            callGeminiGenerateContent(
+                apiKey = apiKey,
+                model = model,
+                systemPrompt = GeminiPromptBuilder.buildDossierSystemPrompt(settings.includeSme),
+                userPrompt = GeminiPromptBuilder.buildDossierUserPrompt(fetched.dossierText),
+                useGoogleSearchTool = false,
+                extraSources = fetched.sourceLinks
+            )
+        }
+
+        return if (geminiResult.isSuccess) {
+            val aiResult = geminiResult.getOrThrow()
+            val merged = mergeVerifiedWithAi(fetched.directInputs, aiResult.ipos)
+            ResearchResult(
+                ipos = merged,
+                modelUsed = "$model + Live Web (Free)",
+                groundingSources = fetched.sourceLinks
+            )
+        } else {
+            val errShort = geminiResult.exceptionOrNull()?.message
+                ?.substringBefore(".")
+                ?.take(48)
+                ?: "fallback"
+            ResearchResult(
+                ipos = fetched.directInputs,
+                modelUsed = "Live Web (Free · $errShort)",
+                groundingSources = fetched.sourceLinks
+            )
+        }
+    }
+
+    private fun fetchWithPaidSearchGrounding(settings: ScanSettings): ResearchResult {
+        val apiKey = settings.geminiApiKey.trim()
+        require(apiKey.isNotEmpty()) {
+            "Missing Gemini API key. Open Settings to save a key or disable Paid Search Grounding for Free Mode."
+        }
+        return callGeminiGenerateContent(
+            apiKey = apiKey,
+            model = settings.activeModel,
+            systemPrompt = GeminiPromptBuilder.buildSystemPrompt(settings.includeSme),
+            userPrompt = GeminiPromptBuilder.buildUserPrompt(settings.includeSme),
+            useGoogleSearchTool = true,
+            extraSources = emptyList()
+        )
+    }
+
+    private fun callGeminiGenerateContent(
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        useGoogleSearchTool: Boolean,
+        extraSources: List<SourceLink>
+    ): ResearchResult {
+        val endpoint =
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+
+        val payload = JSONObject()
+            .put(
+                "system_instruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemPrompt))
+                )
+            )
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", userPrompt))
+                        )
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject().put("temperature", 0.1)
+            )
+
+        if (useGoogleSearchTool) {
+            payload.put(
+                "tools",
+                JSONArray().put(JSONObject().put("google_search", JSONObject()))
+            )
+        }
+
+        val request = Request.Builder()
+            .url(endpoint)
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val bodyStr = response.body.string()
+            if (!response.isSuccessful) {
+                val apiErr = runCatching {
+                    JSONObject(bodyStr).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("")
+                val friendly = when (response.code) {
+                    401, 403 -> "API key rejected or billing not enabled for $model (${response.code}). $apiErr"
+                    404 -> "Model '$model' not found (404). Try 'gemini-helium' in Settings. $apiErr"
+                    429 -> "Rate limit / quota reached (429) on $model. Turn OFF Paid Search Grounding in Settings for 100% Free Mode. $apiErr"
+                    else -> "Gemini API error ${response.code}: ${apiErr.ifBlank { bodyStr.take(220) }}"
+                }
+                throw IllegalStateException(friendly.trim())
+            }
+
+            val root = JSONObject(bodyStr)
+            val candidates = root.optJSONArray("candidates")
+                ?: throw IllegalStateException("Gemini returned no candidates.")
+            if (candidates.length() == 0) {
+                throw IllegalStateException("Gemini returned an empty candidate list.")
+            }
+
+            val candidate = candidates.getJSONObject(0)
+            val textParts = StringBuilder()
+            val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    // Skip internal thought tokens emitted by reasoning models
+                    if (part.optBoolean("thought", false)) continue
+                    val t = part.optString("text", "")
+                    if (t.isNotEmpty()) textParts.append(t)
+                }
+            }
+
+            val groundingSources = (extractGroundingSources(candidate) + extraSources).distinctBy { it.url }
+            val jsonBlock = extractJsonObject(textParts.toString())
+                ?: throw IllegalStateException(
+                    "Could not parse structured JSON from Gemini response. Preview: ${textParts.toString().take(200)}"
+                )
+
+            val parsedRoot = JSONObject(jsonBlock)
+            val iposArray = parsedRoot.optJSONArray("ipos") ?: JSONArray()
+            val parsedList = mutableListOf<IpoRawInput>()
+            for (i in 0 until iposArray.length()) {
+                val obj = iposArray.optJSONObject(i) ?: continue
+                val parsed = parseIpoObject(obj, groundingSources)
+                if (parsed != null) {
+                    parsedList += parsed
+                }
+            }
+
+            return ResearchResult(
+                ipos = parsedList,
+                modelUsed = model,
+                groundingSources = groundingSources
+            )
+        }
+    }
+
+    /**
+     * Merges verified live tracker data with Gemini's qualitative/news enrichment so verified
+     * GMP, subscription, price, and structure fields are never dropped.
+     */
+    private fun mergeVerifiedWithAi(
+        verified: List<IpoRawInput>,
+        aiList: List<IpoRawInput>
+    ): List<IpoRawInput> {
+        if (aiList.isEmpty()) return verified
+        return verified.map { base ->
+            val baseKey = base.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+            val match = aiList.firstOrNull { ai ->
+                val aiKey = ai.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                aiKey == baseKey || aiKey.contains(baseKey.take(8)) || baseKey.contains(aiKey.take(8))
+            } ?: return@map base
+
+            val mergedQuotes = buildList {
+                addAll(base.gmpQuotes)
+                match.gmpQuotes.forEach { q ->
+                    if (none { it.source.equals(q.source, ignoreCase = true) }) {
+                        add(q)
+                    }
+                }
+            }
+            val mergedSources = (base.sources + match.sources).distinctBy { it.url }.take(8)
+            base.copy(
+                symbol = match.symbol.ifBlank { base.symbol },
+                businessSummary = match.businessSummary.ifBlank { base.businessSummary },
+                gmpQuotes = mergedQuotes,
+                gmpHistory = if (match.gmpHistory.size >= 3) match.gmpHistory else base.gmpHistory,
+                subOverall = base.subOverall ?: match.subOverall,
+                subQib = base.subQib ?: match.subQib,
+                subNii = base.subNii ?: match.subNii,
+                subRetail = base.subRetail ?: match.subRetail,
+                anchorStrength = if (match.anchorStrength != AnchorStrength.UNKNOWN) match.anchorStrength else base.anchorStrength,
+                anchorAmountCr = base.anchorAmountCr ?: match.anchorAmountCr,
+                anchorNames = match.anchorNames.ifBlank { base.anchorNames },
+                issueSizeCr = base.issueSizeCr ?: match.issueSizeCr,
+                freshIssueCr = base.freshIssueCr ?: match.freshIssueCr,
+                ofsCr = base.ofsCr ?: match.ofsCr,
+                patGrowthPct = base.patGrowthPct ?: match.patGrowthPct,
+                ronwPct = base.ronwPct ?: match.ronwPct,
+                peRatio = base.peRatio ?: match.peRatio,
+                peerMedianPe = match.peerMedianPe ?: base.peerMedianPe,
+                lossOrNegativeOcf = base.lossOrNegativeOcf || match.lossOrNegativeOcf,
+                hotTheme = match.hotTheme,
+                redFlagsNote = match.redFlagsNote.ifBlank { base.redFlagsNote },
+                sources = mergedSources
+            )
+        }
+    }
 
     private fun extractGroundingSources(candidate: JSONObject): List<SourceLink> {
         val result = mutableListOf<SourceLink>()

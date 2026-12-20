@@ -31,6 +31,7 @@ fun SettingsScreen(
     var showKey by remember { mutableStateOf(false) }
     var selectedModel by remember(currentSettings) { mutableStateOf(currentSettings.geminiModel) }
     var customModel by remember(currentSettings) { mutableStateOf(currentSettings.customModel) }
+    var usePaidSearch by remember(currentSettings) { mutableStateOf(currentSettings.usePaidSearchGrounding) }
     var autoScan by remember(currentSettings) { mutableStateOf(currentSettings.autoScanEnabled) }
     var frequency by remember(currentSettings) { mutableStateOf(currentSettings.scanFrequency) }
     var includeSme by remember(currentSettings) { mutableStateOf(currentSettings.includeSme) }
@@ -130,9 +131,18 @@ fun SettingsScreen(
                             value = customModel,
                             onValueChange = { customModel = it },
                             label = { Text("Optional custom model ID override") },
-                            placeholder = { Text("e.g. gemini-3.1-pro-preview") },
+                            placeholder = { Text("e.g. gemini-helium") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(Modifier.height(6.dp))
+                        SwitchRow(
+                            title = "Use Paid Google Search Grounding",
+                            subtitle = "OFF (Recommended · 100% Free) = fetches InvestorGain + IPOJi + News directly, then analyzes with free Gemini Helium. Turn ON only if Google Cloud billing is linked.",
+                            checked = usePaidSearch,
+                            onCheckedChange = { usePaidSearch = it }
                         )
                     }
                 }
@@ -240,6 +250,7 @@ fun SettingsScreen(
                                 geminiApiKey = apiKey.trim(),
                                 geminiModel = selectedModel,
                                 customModel = customModel.trim(),
+                                usePaidSearchGrounding = usePaidSearch,
                                 autoScanEnabled = autoScan,
                                 scanFrequency = frequency,
                                 includeSme = includeSme,

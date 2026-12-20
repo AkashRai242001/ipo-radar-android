@@ -129,13 +129,13 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "Connect your Gemini Pro API key",
+                                text = "Free Mode Ready (Optional Gemini Helium Key)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Your key stays encrypted locally on this phone (Android Keystore + Tink) and is never sent anywhere except Google's Gemini API.",
+                                text = "You can scan live Mainboard IPOs right now for free. Adding a free Google AI Studio key (gemini-helium) adds AI business summaries and sector theme analysis.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -216,7 +216,7 @@ fun HomeScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = onScanNow,
-                                    enabled = state.settings.hasApiKey && !state.isScanning
+                                    enabled = (!state.settings.usePaidSearchGrounding || state.settings.hasApiKey) && !state.isScanning
                                 ) {
                                     Text(if (state.isScanning) "Scanning…" else "Scan Now")
                                 }

@@ -26,6 +26,7 @@ class SettingsStore(private val context: Context) {
         val ENCRYPTED_GEMINI_KEY = stringPreferencesKey("enc_gemini_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val CUSTOM_MODEL = stringPreferencesKey("custom_model")
+        val USE_PAID_SEARCH = booleanPreferencesKey("use_paid_search_grounding")
         val AUTO_SCAN_ENABLED = booleanPreferencesKey("auto_scan_enabled")
         val SCAN_FREQUENCY = stringPreferencesKey("scan_frequency")
         val INCLUDE_SME = booleanPreferencesKey("include_sme")
@@ -57,6 +58,7 @@ class SettingsStore(private val context: Context) {
             geminiApiKey = apiKey,
             geminiModel = prefs[Keys.GEMINI_MODEL] ?: ScanSettings.DEFAULT_GEMINI_MODEL,
             customModel = prefs[Keys.CUSTOM_MODEL] ?: "",
+            usePaidSearchGrounding = prefs[Keys.USE_PAID_SEARCH] ?: false,
             autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: true,
             scanFrequency = ScanFrequency.fromId(prefs[Keys.SCAN_FREQUENCY]),
             includeSme = prefs[Keys.INCLUDE_SME] ?: false,
@@ -75,6 +77,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.ENCRYPTED_GEMINI_KEY] = encryptedKey
             prefs[Keys.GEMINI_MODEL] = updated.geminiModel
             prefs[Keys.CUSTOM_MODEL] = updated.customModel.trim()
+            prefs[Keys.USE_PAID_SEARCH] = updated.usePaidSearchGrounding
             prefs[Keys.AUTO_SCAN_ENABLED] = updated.autoScanEnabled
             prefs[Keys.SCAN_FREQUENCY] = updated.scanFrequency.id
             prefs[Keys.INCLUDE_SME] = updated.includeSme

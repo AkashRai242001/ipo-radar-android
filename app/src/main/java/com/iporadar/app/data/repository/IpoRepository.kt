@@ -39,8 +39,8 @@ class IpoRepository(
 
     suspend fun runScan(notify: Boolean = true): ScanOutcome {
         val settings = settingsStore.getSettings()
-        if (!settings.hasApiKey) {
-            val msg = "Add your Gemini API key in Settings to scan live Mainboard IPOs."
+        if (settings.usePaidSearchGrounding && !settings.hasApiKey) {
+            val msg = "Paid Search Grounding requires a Gemini API key, or turn it OFF in Settings for 100% Free Mode."
             dao.saveScanMeta(
                 ScanMetaEntity(
                     lastScanEpochMs = System.currentTimeMillis(),
