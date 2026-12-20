@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "fwcd.kotlin",
+    "mathiasfrohlich.kotlin",
+    "vscjava.vscode-gradle",
+    "redhat.vscode-yaml",
+    "esbenp.prettier-vscode",
+    "github.vscode-github-actions"
+  ]
+}

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">IPO Radar</string>
+    <string name="notification_channel_name">IPO Alerts</string>
+    <string name="notification_channel_desc">Alerts for every new Mainboard IPO including APPLY, SKIP, and AVOID verdicts</string>
+</resources>
