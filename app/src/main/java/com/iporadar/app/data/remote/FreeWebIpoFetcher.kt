@@ -521,7 +521,7 @@ class FreeWebIpoFetcher(
             // PAT table: "Profit After Tax 306.39 534.51 437.94 321.03" (columns often interim + FY26 + FY25 + FY24)
             var patGrowthPct: Double? = null
             var latestPatNegative = false
-            val patMatch = Regex("""Profit After Tax\s+((?:-?[\d,]+(?:\.\d+)?\s+){2,4})""", RegexOption.IGNORE_CASE).find(text)
+            val patMatch = Regex("""Profit After Tax\s+(-?[\d,]+(?:\.\d+)?(?:\s+-?[\d,]+(?:\.\d+)?){1,3})""", RegexOption.IGNORE_CASE).find(text)
             if (patMatch != null) {
                 val nums = Regex("""-?[\d,]+(?:\.\d+)?""").findAll(patMatch.groupValues[1])
                     .mapNotNull { it.value.replace(",", "").toDoubleOrNull() }
